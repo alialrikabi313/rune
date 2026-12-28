@@ -594,6 +594,113 @@ func TestApply(t *testing.T) {
 	}
 }
 
+func TestApplyUpdate(t *testing.T) {
+	const classes = "class Dev:\n    timeout = 30\n\nclass Prod:\n    timeout = 30\n"
+	const methods = "class A:\n    def run(self):\n        return 1\n\n" +
+		"class B:\n    def stop(self):\n        return 1\n\n" +
+		"    def run(self):\n        return 1\n"
+
+	tests := []struct {
+		name  string
+		file  string
+		hunks string
+		want  string
+	}{
+		{
+			name:  "hint selects the block below it",
+			file:  classes,
+			hunks: "@@ class Prod:\n-    timeout = 30\n+    timeout = 60",
+			want:  "class Dev:\n    timeout = 30\n\nclass Prod:\n    timeout = 60\n",
+		},
+		{
+			name:  "hint cut short",
+			file:  classes,
+			hunks: "@@ class Pr\n-    timeout = 30\n+    timeout = 60",
+			want:  "class Dev:\n    timeout = 30\n\nclass Prod:\n    timeout = 60\n",
+		},
+		{
+			name:  "stacked hints narrow the search",
+			file:  methods,
+			hunks: "@@ class B:\n@@ def run(self):\n-        return 1\n+        return 2",
+			want: "class A:\n    def run(self):\n        return 1\n\n" +
+				"class B:\n    def stop(self):\n        return 1\n\n" +
+				"    def run(self):\n        return 2\n",
+		},
+		{
+			name: "hunks sharing a hint stay in its block",
+			file: "def f():\n    a = 1\n    b = 1\n\ndef f():\n    a = 1\n    b = 1\n",
+			hunks: "@@ def f():\n-    a = 1\n+    a = 2\n" +
+				"@@ def f():\n-    b = 1\n+    b = 2",
+			want: "def f():\n    a = 2\n    b = 2\n\ndef f():\n    a = 1\n    b = 1\n",
+		},
+		{
+			name:  "hint names a line inside the hunk",
+			file:  classes,
+			hunks: "@@ class Prod:\n \n class Prod:\n-    timeout = 30\n+    timeout = 60",
+			want:  "class Dev:\n    timeout = 30\n\nclass Prod:\n    timeout = 60\n",
+		},
+		{
+			name:  "added lines go below the hint",
+			file:  classes,
+			hunks: "@@ class Prod:\n+    retries = 3",
+			want:  "class Dev:\n    timeout = 30\n\nclass Prod:\n    retries = 3\n    timeout = 30\n",
+		},
+		{
+			name:  "hint missing from the file is ignored",
+			file:  classes,
+			hunks: "@@ class Test:\n-    timeout = 30\n+    timeout = 60",
+			want:  "class Dev:\n    timeout = 60\n\nclass Prod:\n    timeout = 30\n",
+		},
+		{
+			name:  "hint below the only match is ignored",
+			file:  classes,
+			hunks: "@@ class Prod:\n-class Dev:\n+class Local:",
+			want:  "class Local:\n    timeout = 30\n\nclass Prod:\n    timeout = 30\n",
+		},
+		{
+			name:  "CRLF file stays CRLF",
+			file:  "a\r\nb\r\nc\r\n",
+			hunks: "@@\n a\n-b\n+x\n+y\n c",
+			want:  "a\r\nx\r\ny\r\nc\r\n",
+		},
+		{
+			name:  "CRLF patch does not double the CR",
+			file:  "a\r\nb\r\n",
+			hunks: "@@\n a\r\n-b\r\n+x\r",
+			want:  "a\r\nx\r\n",
+		},
+		{
+			name:  "CRLF file without a final line break",
+			file:  "a\r\nb",
+			hunks: "@@\n b\n+c",
+			want:  "a\r\nb\r\nc",
+		},
+		{
+			name:  "mixed line endings outside the hunk are kept",
+			file:  "a\r\nb\nc\r\nd\n",
+			hunks: "@@\n-b\n+x",
+			want:  "a\r\nx\nc\r\nd\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "f.txt")
+			require.NoError(t, os.WriteFile(path, []byte(tt.file), 0o644))
+
+			patch, err := Parse("*** Begin Patch\n*** Update File: f.txt\n" +
+				tt.hunks + "\n*** End Patch")
+			require.NoError(t, err)
+			result := Apply(osFS{root: dir}, dirURI(dir), patch)
+			require.Empty(t, result.Errors)
+
+			got, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, string(got))
+		})
+	}
+}
+
 func TestSplitJoinRoundTrip(t *testing.T) {
 	tests := []struct {
 		name  string
