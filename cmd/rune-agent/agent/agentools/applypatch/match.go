@@ -55,6 +55,21 @@ func seekSequence(fileLines, pattern []string, start int) int {
 	return -1
 }
 
+// seekHint finds the first line at or after start that begins with hint,
+// ignoring indentation. The prefix is enough because a hint may be cut
+// short. Returns -1 if hint is empty or no line matches.
+func seekHint(fileLines []string, hint string, start int) int {
+	if hint == "" {
+		return -1
+	}
+	for i := start; i < len(fileLines); i++ {
+		if strings.HasPrefix(strings.TrimSpace(fileLines[i]), hint) {
+			return i
+		}
+	}
+	return -1
+}
+
 // BestMatch describes the best partial match found when a full match fails.
 type BestMatch struct {
 	// Pos is the file line index (0-based) where the best partial match starts.

@@ -115,10 +115,21 @@ func applyUpdate(fs workspaceapi.FileSystem, cwd workspaceapi.URI, op FileOp) er
 		hunk Hunk
 	}
 	var resolved []resolvedHunk
-	searchStart := 0
+	searchStart, hintLine := 0, 0
 	for i, hunk := range op.Hunks {
 		pattern := hunkPattern(hunk)
-		pos := seekSequence(fileLines, pattern, searchStart)
+		pos := -1
+		if at := seekHint(fileLines, hunk.ContextHint, hintLine); at >= 0 {
+			// Models also hint at a line the hunk itself covers, such as
+			// the function being edited, so start where it can reach it.
+			start := max(searchStart, at-len(pattern)+1)
+			if pos = seekSequence(fileLines, pattern, start); pos >= 0 {
+				hintLine = at
+			}
+		}
+		if pos < 0 {
+			pos = seekSequence(fileLines, pattern, searchStart)
+		}
 		if pos < 0 {
 			return hunkMatchError(i+1, fileLines, pattern, searchStart, hunk.ContextHint)
 		}
@@ -136,6 +147,11 @@ func applyUpdate(fs workspaceapi.FileSystem, cwd workspaceapi.URI, op FileOp) er
 	}
 
 	result := joinLines(fileLines)
+	if usesCRLF(content) {
+		// Models write patches with LF, whatever the file uses.
+		result = strings.ReplaceAll(result, "\r\n", "\n")
+		result = strings.ReplaceAll(result, "\n", "\r\n")
+	}
 
 	// Handle move-to: write to new path, remove old.
 	if op.MoveTo != "" {
@@ -221,6 +237,13 @@ func spliceHunk(fileLines []string, pos int, h Hunk) []string {
 	result = append(result, replacement...)
 	result = append(result, fileLines[pos+patLen:]...)
 	return result
+}
+
+// usesCRLF reports whether every line break in s is CRLF. It is false for
+// a mix of line endings and for content without any line break.
+func usesCRLF(s string) bool {
+	crlf := strings.Count(s, "\r\n")
+	return crlf > 0 && crlf == strings.Count(s, "\n")
 }
 
 // splitLines splits content into lines. An empty string yields a
